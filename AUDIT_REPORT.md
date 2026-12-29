@@ -63,8 +63,9 @@ Vérifications locales de cette configuration :
 | `npm run db:migrate:deploy` | Réussi — aucune migration en attente |
 | `npm run build` | Réussi |
 | `docker build --pull --tag squadfinder:ci .` | Réussi — build sans PostgreSQL disponible et sans avertissement Docker de secret dans `ARG`/`ENV` |
+| GitHub Actions sur `develop` | Réussi — job `Validate and build`, toutes les étapes obligatoires réussies; artefact de couverture publié |
 
-L'exécution distante GitHub Actions de ce changement sera consignée après son achèvement.
+L'exécution réelle est consultable sur [GitHub Actions — run 52552397723](https://github.com/yassine-A13/SquadFinder/actions/runs/52552397723), déclenchée par le commit `49e0d47`. PostgreSQL, `npm ci`, génération et migration Prisma, lint, TypeScript, Vitest/couverture, build Next.js et build Docker ont tous réussi. L'artefact `vitest-coverage` a été publié.
 
 ## Couverture restante
 
