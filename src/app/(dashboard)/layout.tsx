@@ -8,7 +8,7 @@ import { auth } from "@/lib/auth";
 export default async function DashboardLayout({ children }: { children: ReactNode }) {
   const session = await auth();
 
-  if (!session?.user) {
+  if (!session?.user?.id) {
     redirect("/login");
   }
 

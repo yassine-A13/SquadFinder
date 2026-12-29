@@ -1,17 +1,185 @@
 # SquadFinder
 
-Starter kit Next.js 15 avec App Router, TypeScript, Tailwind CSS, ESLint, `src/` activé et alias `@/*`.
+Application Next.js 16 pour publier des annonces sportives et gérer candidatures,
+profils et comptes. Elle utilise TypeScript, PostgreSQL, Prisma et Auth.js v5.
 
-## Stack incluse
+## Prérequis
 
-- Next.js 15 + React 19
-- Tailwind CSS v4
-- Shadcn UI configuré en `default` avec base `slate`
-- Prisma ORM + PostgreSQL
-- Auth.js v5 beta (App Router)
-- Zod
-- React Hook Form + `@hookform/resolvers`
-- TanStack Query
+- Node.js 20.19+, 22.12+ ou 24+ et npm
+- Docker Desktop (Windows) ou Docker Engine avec le plugin Compose (Linux), pour
+  démarrer la base locale
+
+## Installation locale
+
+Depuis la racine du dépôt, installez les dépendances verrouillées :
+
+```sh
+npm ci
+```
+
+Créez le fichier d'environnement :
+
+PowerShell :
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Linux :
+
+```sh
+cp .env.example .env
+```
+
+Générez un secret Auth.js et remplacez la valeur `AUTH_SECRET` dans `.env` par la
+valeur affichée :
+
+```sh
+node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
+```
+
+Remplacez également `CHANGE_ME_LOCALLY` par un mot de passe PostgreSQL local
+dans `POSTGRES_PASSWORD` et dans l'URL `DATABASE_URL`. Ces valeurs d'exemple ne
+sont pas des secrets; gardez les valeurs réelles uniquement dans `.env`.
+
+Les autres valeurs de l'exemple sont configurées pour la base PostgreSQL locale
+ci-dessous. `GOOGLE_CLIENT_ID` et `GOOGLE_CLIENT_SECRET` sont facultatifs : laissez
+les deux champs vides pour utiliser l'inscription et la connexion par e-mail et
+mot de passe. Pour activer Google, renseignez les deux valeurs fournies par Google
+Cloud Console.
+
+## Démarrer PostgreSQL pour le développement local
+
+Depuis la racine du dépôt :
+
+```sh
+docker compose up -d db
+```
+
+Le service utilise un volume Docker nommé persistant `postgres_data` et expose
+PostgreSQL sur le port `5432`. Compose lit le mot de passe dans `.env`; aucun mot
+de passe opérationnel n'est stocké dans le dépôt. Ces identifiants sont réservés
+à cette base de développement locale et ne doivent pas être réutilisés en
+production.
+
+## Prisma et migrations
+
+Prisma ORM 7 utilise l'adaptateur PostgreSQL `pg`. Générez le client après
+l'installation ou toute modification du schéma; le script de build le génère
+également :
+
+```sh
+npm run db:generate
+```
+
+Appliquez les migrations déjà présentes à la base indiquée par `DATABASE_URL`,
+sans réinitialiser cette base :
+
+```sh
+npx prisma migrate deploy
+```
+
+Cette commande applique aussi la migration de limitation des tentatives de
+connexion. Elle ajoute une table et ne supprime pas les données existantes.
+
+Pour créer une nouvelle migration pendant le développement :
+
+```sh
+npm run db:migrate -- --name nom_de_la_migration
+```
+
+Si Prisma signale un écart et propose de réinitialiser la base, n'acceptez pas
+cette opération sur une base contenant des données à conserver.
+
+Ne lancez pas `npm run db:seed` sur une base contenant des données à conserver :
+le seed du projet supprime les enregistrements existants avant d'insérer ses
+données de démonstration. Pour l'utiliser, définissez d'abord
+`SEED_USER_PASSWORD` dans `.env` avec une valeur locale de 12 à 72 octets UTF-8;
+aucun mot de passe de démonstration n'est codé dans le dépôt.
+
+## Lancer l'application
+
+```sh
+npm run dev
+```
+
+Ouvrez <http://localhost:3000>.
+
+## Conteneuriser et lancer l'application
+
+Le `Dockerfile` produit une image Next.js standalone multi-stage. L'image finale
+ne contient ni fichier `.env` ni secret et exécute Next.js sous l'utilisateur
+non-root `nextjs`. Docker Compose démarre l'application et PostgreSQL; les
+données PostgreSQL sont conservées dans le volume nommé `postgres_data`. Le
+build ne requiert pas PostgreSQL : les pages publiques qui lisent les annonces
+sont rendues dynamiquement et accèdent à la base au moment de la requête.
+
+Créez `.env` comme indiqué dans la section Installation, puis définissez une
+valeur `AUTH_SECRET` générée localement et remplacez les valeurs
+`CHANGE_ME_LOCALLY`. Mettez à jour `DATABASE_URL` (hôte `localhost`) pour
+l'exécution locale et `DATABASE_URL_DOCKER` (hôte `db`) pour les conteneurs. Les
+identifiants intégrés aux URLs doivent être encodés pour une URL PostgreSQL.
+Ne copiez pas les secrets dans le Dockerfile, Compose, ou dans Git.
+
+Construisez et démarrez d'abord PostgreSQL :
+
+```sh
+docker compose up -d db
+```
+
+Appliquez explicitement les migrations versionnées, sans réinitialiser la base
+et sans lancer le seed destructif :
+
+```sh
+docker compose run --rm migrate
+```
+
+Puis construisez et démarrez l'application :
+
+```sh
+docker compose up -d --build app
+docker compose ps
+```
+
+L'endpoint `http://localhost:3000/api/health` renvoie HTTP 200 lorsque
+l'application peut joindre PostgreSQL et HTTP 503 si la base est indisponible.
+Compose utilise cet endpoint pour son healthcheck applicatif; PostgreSQL a son
+propre healthcheck `pg_isready`.
+
+Pour consulter les journaux ou arrêter les services sans supprimer les données :
+
+```sh
+docker compose logs -f app
+docker compose down
+```
+
+Le volume `postgres_data` persiste après `docker compose down`. Ne lancez pas
+`docker compose down -v` sauf si vous souhaitez explicitement supprimer les
+données PostgreSQL. Après un changement de code, reconstruisez l'application
+avec `docker compose up -d --build app`; après une nouvelle migration, relancez
+d'abord `docker compose run --rm migrate`.
+
+## Vérifications
+
+```sh
+npm run lint
+npx tsc --noEmit
+npm test
+npm run test:coverage
+npm run build
+```
+
+Le rapport Vitest couvre les modules de logique `src/lib/**/*.ts` et s'affiche
+dans le terminal. Les versions HTML et LCOV sont générées sous `coverage/`
+(dossier ignoré par Git).
+
+Les tests navigateur Playwright utilisent uniquement une base locale dont le nom
+se termine par `_test`, via `SQUADFINDER_TEST_DATABASE_URL`; ils refusent les
+hôtes distants ou les bases non dédiées :
+
+```sh
+npm run test:e2e
+```
 
 ## Structure
 
@@ -23,67 +191,38 @@ src/
     (admin)/
     api/
   components/
-    ui/
-    shared/
   lib/
-  server/
-    actions/
+  server/actions/
   types/
 prisma/
+  migrations/
+  schema.prisma
 ```
 
-## Installation locale
+La route Auth.js est exposée sous `/api/auth/[...nextauth]`. Les annonces
+publiques utilisent `/api/annonces` et Prisma. Les routes du tableau de bord et
+de l'administration sont protégées côté serveur.
 
-1. Installer les dépendances :
+## Règles des annonces et candidatures
 
-```bash
-npm install
-```
+- Les dates et heures de match sont saisies et comparées en UTC. Une annonce
+  dont le match est passé n'apparaît plus dans les résultats et ne peut plus
+  recevoir de candidature.
+- Une personne ne peut déposer qu'une candidature par annonce, y compris après
+  un refus. L'auteur ne peut pas candidater à sa propre annonce.
+- Le type de l'annonce ne peut plus être modifié après réception de la première
+  candidature afin de ne pas rendre les candidatures existantes incompatibles.
+- Seules les candidatures en attente peuvent être traitées. Une acceptation est
+  refusée si l'annonce est fermée, expirée ou si le nombre maximal de joueurs est
+  déjà atteint.
+- À la dernière place acceptée, l'annonce se ferme automatiquement. Les autres
+  candidatures en attente restent visibles et peuvent être refusées.
+- La candidature et sa notification, ainsi que l'acceptation, la conversation,
+  la notification et la fermeture éventuelle, sont validées dans une transaction
+  sérialisable pour éviter les doublons et dépassements de capacité.
 
-2. Copier les variables d'environnement :
+## Contribuer
 
-```bash
-cp .env.example .env
-```
-
-Sous PowerShell :
-
-```powershell
-Copy-Item .env.example .env
-```
-
-3. Renseigner au minimum :
-
-- `DATABASE_URL`
-- `AUTH_SECRET` (or `NEXTAUTH_SECRET`)
-- `AUTH_URL` (or `NEXTAUTH_URL`)
-- `GOOGLE_CLIENT_ID`
-- `GOOGLE_CLIENT_SECRET`
-
-4. Générer le client Prisma :
-
-```bash
-npm run db:generate
-```
-
-5. Créer la base via migration :
-
-```bash
-npm run db:migrate -- --name init
-```
-
-## Lancement
-
-```bash
-npm run dev
-```
-
-Application : `http://localhost:3000`
-
-## Notes utiles
-
-- La route Auth.js est exposée via `src/app/api/auth/[...nextauth]/route.ts`.
-- Le dashboard joueur est prévu sous `/dashboard`.
-- La zone admin est prévue sous `/admin`.
-- Les annonces publiques utilisent TanStack Query avec `src/app/api/annonces/route.ts` et Prisma.
-- Les Server Actions de départ se trouvent dans `src/server/actions/`.
+La stratégie de branches, les conventions de commits et la procédure de revue
+sont décrites dans [CONTRIBUTING.md](./CONTRIBUTING.md). Utilisez le modèle
+[Pull Request](./.github/PULL_REQUEST_TEMPLATE.md) pour chaque demande de revue.

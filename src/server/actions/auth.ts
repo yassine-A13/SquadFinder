@@ -1,6 +1,7 @@
 "use server";
 
 import { hash } from "bcrypt";
+import { Prisma } from "@/generated/prisma/client";
 
 import { prisma } from "@/lib/prisma";
 import { registerUserSchema } from "@/lib/validators";
@@ -25,8 +26,13 @@ export async function registerUser(formData: FormData): Promise<RegisterUserResu
     };
   }
 
-  const existingUser = await prisma.user.findUnique({
-    where: { email: parsed.data.email },
+  const existingUser = await prisma.user.findFirst({
+    where: {
+      email: {
+        equals: parsed.data.email,
+        mode: "insensitive",
+      },
+    },
     select: { id: true },
   });
 
@@ -41,22 +47,42 @@ export async function registerUser(formData: FormData): Promise<RegisterUserResu
 
   const passwordHash = await hash(parsed.data.password, 10);
 
-  await prisma.user.create({
-    data: {
-      name: parsed.data.name,
-      email: parsed.data.email,
-      password: passwordHash,
-      profile: {
-        create: {
-          city: null,
-          age: null,
-          gender: null,
-          bio: null,
-          availability: null,
+  try {
+    await prisma.user.create({
+      data: {
+        name: parsed.data.name,
+        email: parsed.data.email,
+        password: passwordHash,
+        profile: {
+          create: {
+            city: null,
+            age: null,
+            gender: null,
+            bio: null,
+            availability: null,
+          },
         },
       },
-    },
-  });
+    });
+  } catch (error) {
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === "P2002" &&
+      (Array.isArray(error.meta?.target)
+        ? error.meta.target.includes("email")
+        : typeof error.meta?.target === "string" &&
+          error.meta.target.includes("email"))
+    ) {
+      return {
+        success: false,
+        fieldErrors: {
+          email: ["Un compte existe deja avec cette adresse e-mail."],
+        },
+      };
+    }
+
+    throw error;
+  }
 
   return {
     success: true,

@@ -1,6 +1,8 @@
 import { AnnouncementsFeed } from "@/components/shared/announcements-feed";
 import { prisma } from "@/lib/prisma";
 
+export const dynamic = "force-dynamic";
+
 export default async function AnnouncementsPage() {
   const [sports, cities] = await Promise.all([
     prisma.sport.findMany({

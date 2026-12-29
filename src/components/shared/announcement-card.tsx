@@ -34,14 +34,17 @@ export function AnnouncementCard({ announcement }: { announcement: Announcement 
         </div>
         <CardTitle>{announcement.title}</CardTitle>
         <CardDescription>
-          {announcement.city} • {new Date(announcement.matchDate).toLocaleDateString("fr-FR")}
+          {announcement.city} •{" "}
+          {new Date(announcement.matchDate).toLocaleDateString("fr-FR", { timeZone: "UTC" })}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 text-sm text-muted-foreground">
         <p>{announcement.description}</p>
         <div className="flex flex-wrap gap-4">
           <span>Niveau: {formatLevel(announcement.level)}</span>
-          <span>Joueurs recherches: {announcement.slotsOpen}</span>
+          <span>
+            Places restantes: {announcement.slotsOpen}/{announcement.playersNeeded}
+          </span>
           <span>Candidatures: {announcement.applicationsCount}</span>
         </div>
       </CardContent>

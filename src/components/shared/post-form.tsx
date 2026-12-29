@@ -75,17 +75,22 @@ export function PostForm({ mode, postId, initialValues, sports }: PostFormProps)
     setFormError(null);
 
     startTransition(async () => {
-      const payload: PostInput = values;
-      const result =
-        mode === "create" ? await createPost(payload) : await updatePost(postId ?? "", payload);
+      try {
+        const payload: PostInput = values;
+        const result =
+          mode === "create" ? await createPost(payload) : await updatePost(postId ?? "", payload);
 
-      if (!result.ok) {
-        setFormError(result.message);
-        return;
+        if (!result.ok) {
+          setFormError(result.message);
+          return;
+        }
+
+        router.push(`/mes-annonces?saved=${mode === "create" ? "created" : "updated"}`);
+        router.refresh();
+      } catch (error) {
+        console.error("Saving announcement failed", error);
+        setFormError("Impossible d'enregistrer l'annonce pour le moment. Réessayez.");
       }
-
-      router.push("/mes-annonces");
-      router.refresh();
     });
   });
 
@@ -94,7 +99,7 @@ export function PostForm({ mode, postId, initialValues, sports }: PostFormProps)
       <CardHeader>
         <CardTitle>{mode === "create" ? "Creer une annonce" : "Modifier une annonce"}</CardTitle>
         <CardDescription>
-          Renseignez les details du match, du besoin et du niveau recherche.
+          Renseignez les détails du match, du besoin et du niveau recherché. Les horaires sont en UTC.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -179,7 +184,7 @@ export function PostForm({ mode, postId, initialValues, sports }: PostFormProps)
                 name="matchDate"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Date du match</FormLabel>
+                    <FormLabel>Date du match (UTC)</FormLabel>
                     <FormControl>
                       <DatePicker onChange={field.onChange} value={field.value} />
                     </FormControl>
@@ -193,7 +198,7 @@ export function PostForm({ mode, postId, initialValues, sports }: PostFormProps)
                 name="matchTime"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Heure</FormLabel>
+                    <FormLabel>Heure UTC</FormLabel>
                     <FormControl>
                       <Input type="time" {...field} />
                     </FormControl>
@@ -238,6 +243,7 @@ export function PostForm({ mode, postId, initialValues, sports }: PostFormProps)
                     <FormControl>
                       <Input
                         min="1"
+                        max="100"
                         onChange={(event) => field.onChange(Number(event.target.value))}
                         type="number"
                         value={field.value ?? 1}
@@ -274,7 +280,11 @@ export function PostForm({ mode, postId, initialValues, sports }: PostFormProps)
               />
             </div>
 
-            {formError ? <p className="text-sm text-destructive">{formError}</p> : null}
+            {formError ? (
+              <p aria-live="polite" className="text-sm text-destructive" role="alert">
+                {formError}
+              </p>
+            ) : null}
 
             <div className="flex gap-3">
               <Button disabled={isPending} type="submit">

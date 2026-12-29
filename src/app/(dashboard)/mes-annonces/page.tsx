@@ -1,8 +1,19 @@
 import { MyPostsList } from "@/components/shared/my-posts-list";
 import { getMyPosts } from "@/server/actions/posts";
 
-export default async function MyPostsPage() {
-  const posts = await getMyPosts();
+type MyPostsPageProps = {
+  searchParams: Promise<{ saved?: string | string[] }>;
+};
+
+export default async function MyPostsPage({ searchParams }: MyPostsPageProps) {
+  const [posts, params] = await Promise.all([getMyPosts(), searchParams]);
+  const saved = Array.isArray(params.saved) ? params.saved[0] : params.saved;
+  const successMessage =
+    saved === "created"
+      ? "Annonce publiée avec succès."
+      : saved === "updated"
+        ? "Annonce modifiée avec succès."
+        : undefined;
 
   return (
     <section className="space-y-4">
@@ -12,7 +23,7 @@ export default async function MyPostsPage() {
           Retrouvez ici vos annonces, leur statut et le nombre de candidatures recues.
         </p>
       </div>
-      <MyPostsList posts={posts} />
+      <MyPostsList posts={posts} successMessage={successMessage} />
     </section>
   );
 }

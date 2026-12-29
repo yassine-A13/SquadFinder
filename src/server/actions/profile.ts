@@ -1,18 +1,24 @@
 "use server";
 
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-
-import { Gender, Level } from "@prisma/client";
+import { revalidatePath } from "next/cache";
 
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { processProfileImage } from "@/lib/profile-image";
+import { profileFormDataToInput } from "@/lib/profile-form";
 import {
   addUserSportSchema,
   profileSchema,
-  uploadProfileImageSchema,
+  removeUserSportSchema,
 } from "@/lib/validators";
+
+function revalidateUserProfile(userId: string) {
+  revalidatePath("/profile");
+  revalidatePath(`/joueurs/${userId}`);
+}
 
 function normalizeOptionalText(value: string | undefined | null) {
   const trimmed = value?.trim() ?? "";
@@ -25,11 +31,14 @@ export async function getProfile(userId: string) {
     select: {
       id: true,
       name: true,
-      email: true,
       image: true,
-      role: true,
-      createdAt: true,
-      profile: true,
+      profile: {
+        select: {
+          city: true,
+          age: true,
+          bio: true,
+        },
+      },
       sports: {
         select: {
           id: true,
@@ -54,13 +63,7 @@ export async function updateProfile(data: FormData) {
     throw new Error("Non connecte.");
   }
 
-  const parsed = profileSchema.safeParse({
-    city: data.get("city"),
-    age: data.get("age"),
-    gender: data.get("gender"),
-    bio: data.get("bio"),
-    availability: data.get("availability"),
-  });
+  const parsed = profileSchema.safeParse(profileFormDataToInput(data));
 
   if (!parsed.success) {
     return {
@@ -72,7 +75,7 @@ export async function updateProfile(data: FormData) {
   const profileData = {
     city: parsed.data.city,
     age: parsed.data.age,
-    gender: parsed.data.gender as Gender,
+    gender: parsed.data.gender,
     bio: normalizeOptionalText(parsed.data.bio),
     availability: normalizeOptionalText(parsed.data.availability),
   };
@@ -85,6 +88,7 @@ export async function updateProfile(data: FormData) {
       ...profileData,
     },
   });
+  revalidateUserProfile(session.user.id);
 
   return {
     success: true,
@@ -92,7 +96,7 @@ export async function updateProfile(data: FormData) {
   };
 }
 
-export async function addUserSport(sportId: string, level: Level | string) {
+export async function addUserSport(sportId: string, level: string) {
   const session = await auth();
 
   if (!session?.user?.id) {
@@ -105,6 +109,18 @@ export async function addUserSport(sportId: string, level: Level | string) {
     return {
       success: false,
       fieldErrors: parsed.error.flatten().fieldErrors,
+    };
+  }
+
+  const sport = await prisma.sport.findUnique({
+    where: { id: parsed.data.sportId },
+    select: { id: true },
+  });
+
+  if (!sport) {
+    return {
+      success: false,
+      message: "Ce sport n'existe plus.",
     };
   }
 
@@ -124,6 +140,7 @@ export async function addUserSport(sportId: string, level: Level | string) {
       level: parsed.data.level,
     },
   });
+  revalidateUserProfile(session.user.id);
 
   return {
     success: true,
@@ -138,12 +155,22 @@ export async function removeUserSport(sportId: string) {
     throw new Error("Non connecte.");
   }
 
+  const parsed = removeUserSportSchema.safeParse({ sportId });
+
+  if (!parsed.success) {
+    return {
+      success: false,
+      message: "Sport invalide.",
+    };
+  }
+
   await prisma.userSport.deleteMany({
     where: {
       userId: session.user.id,
-      sportId,
+      sportId: parsed.data.sportId,
     },
   });
+  revalidateUserProfile(session.user.id);
 
   return {
     success: true,
@@ -158,31 +185,40 @@ export async function uploadProfileImage(file: File) {
     throw new Error("Non connecte.");
   }
 
-  const parsed = uploadProfileImageSchema.safeParse({ file });
+  const parsed = await processProfileImage(file);
 
   if (!parsed.success) {
     return {
       success: false,
-      message: "Fichier invalide.",
+      message: parsed.message,
     };
   }
 
   const uploadDir = join(process.cwd(), "public", "uploads");
   await mkdir(uploadDir, { recursive: true });
 
-  const buffer = Buffer.from(await parsed.data.file.arrayBuffer());
-  const extension = parsed.data.file.name.split(".").pop() ?? "jpg";
-  const filename = `${session.user.id}-${randomUUID()}.${extension}`;
+  const filename = `${session.user.id}-${randomUUID()}.${parsed.image.extension}`;
   const filepath = join(uploadDir, filename);
 
-  await writeFile(filepath, buffer);
+  await writeFile(filepath, parsed.image.buffer, { flag: "wx" });
 
   const imageUrl = `/uploads/${filename}`;
 
-  await prisma.user.update({
-    where: { id: session.user.id },
-    data: { image: imageUrl },
-  });
+  try {
+    await prisma.user.update({
+      where: { id: session.user.id },
+      data: { image: imageUrl },
+    });
+  } catch (error) {
+    try {
+      await unlink(filepath);
+    } catch (cleanupError) {
+      console.error("Failed to remove unreferenced profile image", cleanupError);
+    }
+    throw error;
+  }
+
+  revalidateUserProfile(session.user.id);
 
   return {
     success: true,

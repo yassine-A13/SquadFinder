@@ -10,6 +10,12 @@ function badgeVariant(status: ApplicationListItem["status"]) {
   return "outline";
 }
 
+function statusLabel(status: ApplicationListItem["status"]) {
+  if (status === "ACCEPTED") return "Acceptée";
+  if (status === "REJECTED") return "Refusée";
+  return "En attente";
+}
+
 export function MyApplicationsList({ applications }: { applications: ApplicationListItem[] }) {
   if (!applications.length) {
     return <p className="text-sm text-muted-foreground">Aucune candidature envoyee pour le moment.</p>;
@@ -21,12 +27,13 @@ export function MyApplicationsList({ applications }: { applications: Application
         <Card key={application.id}>
           <CardHeader className="space-y-2">
             <div className="flex flex-wrap gap-2">
-              <Badge variant={badgeVariant(application.status)}>{application.status}</Badge>
+              <Badge variant={badgeVariant(application.status)}>{statusLabel(application.status)}</Badge>
             </div>
             <CardTitle>{application.post.title}</CardTitle>
             <CardDescription>
-              {application.post.city} • {new Date(application.post.matchDate).toLocaleDateString("fr-FR")} a{" "}
-              {application.post.matchTime}
+              {application.post.city} •{" "}
+              {new Date(application.post.matchDate).toLocaleDateString("fr-FR", { timeZone: "UTC" })} à{" "}
+              {application.post.matchTime} UTC
             </CardDescription>
           </CardHeader>
           <CardContent className="flex items-center justify-between gap-3 text-sm text-muted-foreground">

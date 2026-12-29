@@ -1,23 +1,13 @@
-import Link from "next/link";
-
 import { getPosts } from "@/server/actions/posts";
 import { AnnouncementCard } from "@/components/shared/announcement-card";
-import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+
+export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
   const latestPosts = await getPosts({ sort: "recent" });
 
   return (
     <div className="space-y-10">
-      
-
       <section className="space-y-4">
         <div className="space-y-1">
           <h2 className="text-2xl font-semibold tracking-tight">Apercu des annonces</h2>

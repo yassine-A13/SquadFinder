@@ -2,9 +2,13 @@
 
 import { revalidatePath } from "next/cache";
 import { notFound } from "next/navigation";
+import { Prisma } from "@/generated/prisma/client";
+import { z } from "zod";
 
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { isMatchExpired } from "@/lib/post-rules";
+import { serializableTransaction } from "@/lib/serializable-transaction";
 import {
   postSchema,
   postsFiltersSchema,
@@ -17,11 +21,12 @@ type PostListItem = Announcement;
 
 type PostDetail = PostListItem & {
   author: PostListItem["author"] & {
-    email: string;
     bio: string | null;
     availability: string | null;
   };
 };
+
+const postIdSchema = z.string().trim().min(1);
 
 function mapPost(post: {
   id: string;
@@ -35,13 +40,13 @@ function mapPost(post: {
   type: "TEAM_LOOKING_PLAYER" | "PLAYER_LOOKING_TEAM";
   status: "OPEN" | "CLOSED";
   createdAt: Date;
+  applications: Array<{ id: string }>;
   _count: { applications: number };
   sport: { name: string };
   author: {
     id: string;
     name: string;
     image: string | null;
-    email?: string;
     profile?: {
       city: string | null;
       bio?: string | null;
@@ -49,6 +54,13 @@ function mapPost(post: {
     } | null;
   };
 }): PostListItem {
+  const acceptedCount = post.applications.length;
+  const slotsOpen = Math.max(0, post.playersNeeded - acceptedCount);
+  const isClosed =
+    post.status === "CLOSED" ||
+    slotsOpen === 0 ||
+    isMatchExpired(post.matchDate, post.matchTime);
+
   return {
     id: post.id,
     title: post.title,
@@ -58,9 +70,11 @@ function mapPost(post: {
     matchTime: post.matchTime,
     level: post.requiredLevel,
     game: post.sport.name,
-    slotsOpen: post.playersNeeded,
+    slotsOpen,
+    playersNeeded: post.playersNeeded,
+    acceptedCount,
     type: post.type,
-    status: post.status,
+    status: isClosed ? "CLOSED" : "OPEN",
     createdAt: post.createdAt.toISOString(),
     applicationsCount: post._count.applications,
     author: {
@@ -79,6 +93,8 @@ function getRevalidationPaths(postId?: string) {
     "/dashboard",
     "/creer-annonce",
     "/mes-annonces",
+    "/invitations",
+    "/mes-candidatures",
     ...(postId ? [`/annonces/${postId}`] : []),
   ];
 }
@@ -90,7 +106,39 @@ async function getCurrentUserId() {
 
 function normalizeFilters(filters?: PostFiltersInput) {
   const parsed = postsFiltersSchema.safeParse(filters ?? {});
-  return parsed.success ? parsed.data : {};
+  return parsed.success ? parsed.data : null;
+}
+
+function getUpcomingMatchWhere(now: Date): Prisma.PostWhereInput {
+  const today = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
+  );
+  const currentTime = now.toISOString().slice(11, 16);
+
+  return {
+    OR: [
+      { matchDate: { gt: today } },
+      { matchDate: today, matchTime: { gt: currentTime } },
+    ],
+  };
+}
+
+function getValidationMessage(error: z.ZodError, fallback: string) {
+  return error.issues[0]?.message ?? fallback;
+}
+
+function getPostWriteData(data: PostInput) {
+  return {
+    title: data.title,
+    description: data.description,
+    city: data.city,
+    sportId: data.sportId,
+    matchDate: new Date(`${data.matchDate}T00:00:00.000Z`),
+    matchTime: data.matchTime,
+    requiredLevel: data.requiredLevel,
+    playersNeeded: data.playersNeeded,
+    type: data.type,
+  };
 }
 
 export async function createPost(data: PostInput): Promise<ActionResult<{ id: string }>> {
@@ -99,7 +147,7 @@ export async function createPost(data: PostInput): Promise<ActionResult<{ id: st
   if (!userId) {
     return {
       ok: false,
-      message: "Vous devez etre connecte pour publier une annonce.",
+      message: "Vous devez être connecté pour publier une annonce.",
     };
   }
 
@@ -108,22 +156,26 @@ export async function createPost(data: PostInput): Promise<ActionResult<{ id: st
   if (!parsed.success) {
     return {
       ok: false,
-      message: "Les donnees de l'annonce sont invalides.",
+      message: getValidationMessage(parsed.error, "Les données de l'annonce sont invalides."),
+    };
+  }
+
+  const sport = await prisma.sport.findUnique({
+    where: { id: parsed.data.sportId },
+    select: { id: true },
+  });
+
+  if (!sport) {
+    return {
+      ok: false,
+      message: "Le sport sélectionné n'existe plus.",
     };
   }
 
   const post = await prisma.post.create({
     data: {
       authorId: userId,
-      title: parsed.data.title,
-      description: parsed.data.description,
-      city: parsed.data.city,
-      sportId: parsed.data.sportId,
-      matchDate: new Date(parsed.data.matchDate),
-      matchTime: parsed.data.matchTime,
-      requiredLevel: parsed.data.requiredLevel,
-      playersNeeded: parsed.data.playersNeeded,
-      type: parsed.data.type,
+      ...getPostWriteData(parsed.data),
       status: "OPEN",
     },
     select: {
@@ -137,35 +189,45 @@ export async function createPost(data: PostInput): Promise<ActionResult<{ id: st
 
   return {
     ok: true,
-    message: "Annonce publiee avec succes.",
+    message: "Annonce publiée avec succès.",
     data: { id: post.id },
   };
 }
 
 export async function getPosts(filters?: PostFiltersInput): Promise<PostListItem[]> {
   const parsedFilters = normalizeFilters(filters);
+  if (!parsedFilters) {
+    return [];
+  }
+
   const orderBy =
     parsedFilters.sort === "matchDate"
       ? [{ matchDate: "asc" as const }, { createdAt: "desc" as const }]
       : parsedFilters.sort === "popular"
         ? [{ applications: { _count: "desc" as const } }, { createdAt: "desc" as const }]
         : [{ createdAt: "desc" as const }];
+  const andFilters: Prisma.PostWhereInput[] = [getUpcomingMatchWhere(new Date())];
+
+  if (parsedFilters.date) {
+    const dateStart = new Date(`${parsedFilters.date}T00:00:00.000Z`);
+    andFilters.push({
+      matchDate: {
+        gte: dateStart,
+        lt: new Date(dateStart.getTime() + 24 * 60 * 60 * 1000),
+      },
+    });
+  }
 
   const posts = await prisma.post.findMany({
     where: {
       status: "OPEN",
       ...(parsedFilters.sport ? { sportId: parsedFilters.sport } : {}),
-      ...(parsedFilters.city ? { city: parsedFilters.city } : {}),
-      ...(parsedFilters.level ? { requiredLevel: parsedFilters.level } : {}),
-      ...(parsedFilters.date
-        ? {
-            matchDate: {
-              gte: new Date(`${parsedFilters.date}T00:00:00.000Z`),
-              lt: new Date(`${parsedFilters.date}T23:59:59.999Z`),
-            },
-          }
+      ...(parsedFilters.city
+        ? { city: { equals: parsedFilters.city, mode: "insensitive" } }
         : {}),
+      ...(parsedFilters.level ? { requiredLevel: parsedFilters.level } : {}),
       ...(parsedFilters.type ? { type: parsedFilters.type } : {}),
+      AND: andFilters,
     },
     orderBy,
     include: {
@@ -191,10 +253,14 @@ export async function getPosts(filters?: PostFiltersInput): Promise<PostListItem
           applications: true,
         },
       },
+      applications: {
+        where: { status: "ACCEPTED" },
+        select: { id: true },
+      },
     },
   });
 
-  return posts.map(mapPost);
+  return posts.map(mapPost).filter((post) => post.status === "OPEN");
 }
 
 export async function getPostById(id: string): Promise<PostDetail> {
@@ -211,7 +277,6 @@ export async function getPostById(id: string): Promise<PostDetail> {
           id: true,
           name: true,
           image: true,
-          email: true,
           profile: {
             select: {
               city: true,
@@ -226,6 +291,10 @@ export async function getPostById(id: string): Promise<PostDetail> {
           applications: true,
         },
       },
+      applications: {
+        where: { status: "ACCEPTED" },
+        select: { id: true },
+      },
     },
   });
 
@@ -239,7 +308,6 @@ export async function getPostById(id: string): Promise<PostDetail> {
     ...mapped,
     author: {
       ...mapped.author,
-      email: post.author.email,
       bio: post.author.profile?.bio ?? null,
       availability: post.author.profile?.availability ?? null,
     },
@@ -283,6 +351,10 @@ export async function getMyPosts(): Promise<PostListItem[]> {
           applications: true,
         },
       },
+      applications: {
+        where: { status: "ACCEPTED" },
+        select: { id: true },
+      },
     },
   });
 
@@ -298,7 +370,7 @@ export async function updatePost(
   if (!userId) {
     return {
       ok: false,
-      message: "Vous devez etre connecte pour modifier une annonce.",
+      message: "Vous devez être connecté pour modifier une annonce.",
     };
   }
 
@@ -307,47 +379,103 @@ export async function updatePost(
   if (!parsed.success) {
     return {
       ok: false,
-      message: "Les donnees de l'annonce sont invalides.",
+      message: getValidationMessage(parsed.error, "Les données de l'annonce sont invalides."),
     };
   }
 
-  const post = await prisma.post.findUnique({
-    where: { id },
-    select: {
-      authorId: true,
-    },
-  });
-
-  if (!post || post.authorId !== userId) {
+  const parsedId = postIdSchema.safeParse(id);
+  if (!parsedId.success) {
     return {
       ok: false,
-      message: "Vous ne pouvez pas modifier cette annonce.",
+      message: "Annonce invalide.",
     };
   }
 
-  await prisma.post.update({
-    where: { id },
-    data: {
-      title: parsed.data.title,
-      description: parsed.data.description,
-      city: parsed.data.city,
-      sportId: parsed.data.sportId,
-      matchDate: new Date(parsed.data.matchDate),
-      matchTime: parsed.data.matchTime,
-      requiredLevel: parsed.data.requiredLevel,
-      playersNeeded: parsed.data.playersNeeded,
-      type: parsed.data.type,
-    },
+  const result = await serializableTransaction(async (transaction) => {
+    const existing = await transaction.post.findUnique({
+      where: { id: parsedId.data },
+      select: {
+        authorId: true,
+        status: true,
+        matchDate: true,
+        matchTime: true,
+        playersNeeded: true,
+        type: true,
+      },
+    });
+
+    if (!existing || existing.authorId !== userId) {
+      return {
+        ok: false as const,
+        message: "Vous ne pouvez pas modifier cette annonce.",
+      };
+    }
+
+    const acceptedCount = await transaction.application.count({
+      where: { postId: parsedId.data, status: "ACCEPTED" },
+    });
+
+    if (parsed.data.playersNeeded < acceptedCount) {
+      return {
+        ok: false as const,
+        message: `Le nombre de joueurs recherchés ne peut pas être inférieur aux ${acceptedCount} candidatures déjà acceptées.`,
+      };
+    }
+
+    if (parsed.data.type !== existing.type) {
+      const applicationCount = await transaction.application.count({
+        where: { postId: parsedId.data },
+      });
+
+      if (applicationCount > 0) {
+        return {
+          ok: false as const,
+          message: "Le type d'annonce ne peut plus changer après réception d'une candidature.",
+        };
+      }
+    }
+
+    const sport = await transaction.sport.findUnique({
+      where: { id: parsed.data.sportId },
+      select: { id: true },
+    });
+
+    if (!sport) {
+      return {
+        ok: false as const,
+        message: "Le sport sélectionné n'existe plus.",
+      };
+    }
+
+    const wasEffectivelyClosed =
+      existing.status === "CLOSED" ||
+      isMatchExpired(existing.matchDate, existing.matchTime) ||
+      acceptedCount >= existing.playersNeeded ||
+      acceptedCount >= parsed.data.playersNeeded;
+
+    await transaction.post.update({
+      where: { id: parsedId.data },
+      data: {
+        ...getPostWriteData(parsed.data),
+        status: wasEffectivelyClosed ? "CLOSED" : "OPEN",
+      },
+    });
+
+    return { ok: true as const };
   });
 
-  for (const path of getRevalidationPaths(id)) {
+  if (!result.ok) {
+    return result;
+  }
+
+  for (const path of getRevalidationPaths(parsedId.data)) {
     revalidatePath(path);
   }
 
   return {
     ok: true,
-    message: "Annonce modifiee avec succes.",
-    data: { id },
+    message: "Annonce modifiée avec succès.",
+    data: { id: parsedId.data },
   };
 }
 
@@ -357,35 +485,36 @@ export async function deletePost(id: string): Promise<ActionResult> {
   if (!userId) {
     return {
       ok: false,
-      message: "Vous devez etre connecte pour supprimer une annonce.",
+      message: "Vous devez être connecté pour supprimer une annonce.",
     };
   }
 
-  const post = await prisma.post.findUnique({
-    where: { id },
-    select: {
-      authorId: true,
-    },
+  const parsedId = postIdSchema.safeParse(id);
+  if (!parsedId.success) {
+    return {
+      ok: false,
+      message: "Annonce invalide.",
+    };
+  }
+
+  const deleted = await prisma.post.deleteMany({
+    where: { id: parsedId.data, authorId: userId },
   });
 
-  if (!post || post.authorId !== userId) {
+  if (deleted.count === 0) {
     return {
       ok: false,
       message: "Vous ne pouvez pas supprimer cette annonce.",
     };
   }
 
-  await prisma.post.delete({
-    where: { id },
-  });
-
-  for (const path of getRevalidationPaths(id)) {
+  for (const path of getRevalidationPaths(parsedId.data)) {
     revalidatePath(path);
   }
 
   return {
     ok: true,
-    message: "Annonce supprimee avec succes.",
+    message: "Annonce supprimée avec succès.",
   };
 }
 
@@ -395,37 +524,46 @@ export async function closePost(id: string): Promise<ActionResult> {
   if (!userId) {
     return {
       ok: false,
-      message: "Vous devez etre connecte pour fermer une annonce.",
+      message: "Vous devez être connecté pour fermer une annonce.",
     };
   }
 
-  const post = await prisma.post.findUnique({
-    where: { id },
-    select: {
-      authorId: true,
-    },
-  });
-
-  if (!post || post.authorId !== userId) {
+  const parsedId = postIdSchema.safeParse(id);
+  if (!parsedId.success) {
     return {
       ok: false,
-      message: "Vous ne pouvez pas fermer cette annonce.",
+      message: "Annonce invalide.",
     };
   }
 
-  await prisma.post.update({
-    where: { id },
+  const updated = await prisma.post.updateMany({
+    where: { id: parsedId.data, authorId: userId, status: "OPEN" },
     data: {
       status: "CLOSED",
     },
   });
 
-  for (const path of getRevalidationPaths(id)) {
+  if (updated.count === 0) {
+    const post = await prisma.post.findUnique({
+      where: { id: parsedId.data },
+      select: { authorId: true, status: true },
+    });
+
+    return {
+      ok: false,
+      message:
+        post?.authorId === userId && post.status === "CLOSED"
+          ? "Cette annonce est déjà fermée."
+          : "Vous ne pouvez pas fermer cette annonce.",
+    };
+  }
+
+  for (const path of getRevalidationPaths(parsedId.data)) {
     revalidatePath(path);
   }
 
   return {
     ok: true,
-    message: "Annonce fermee avec succes.",
+    message: "Annonce fermée avec succès.",
   };
 }
