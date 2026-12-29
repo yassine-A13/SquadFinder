@@ -67,6 +67,12 @@ Vérifications locales de cette configuration :
 
 L'exécution réelle est consultable sur [GitHub Actions — run 52552397723](https://github.com/yassine-A13/SquadFinder/actions/runs/52552397723), déclenchée par le commit `49e0d47`. PostgreSQL, `npm ci`, génération et migration Prisma, lint, TypeScript, Vitest/couverture, build Next.js et build Docker ont tous réussi. L'artefact `vitest-coverage` a été publié.
 
+## Intégration SonarQube Cloud
+
+Le fichier `sonar-project.properties` configure l'analyse de `src`, l'import de `coverage/lcov.info`, l'exclusion des fichiers générés/dépendances/artefacts et l'attente bloquante du Quality Gate. Le workflow utilise l'action officielle SonarSource et lit `SONAR_TOKEN` dans les secrets, ainsi que les clés organisation/projet dans les variables GitHub `SONAR_ORGANIZATION` et `SONAR_PROJECT_KEY`. Aucun jeton n'est enregistré dans le dépôt. L'analyse est ignorée pour les pull requests de forks, qui ne reçoivent pas les secrets GitHub.
+
+**Statut : non validé à ce stade.** L'exécution distante ne pourra réussir qu'après l'import du dépôt dans SonarQube Cloud et l'ajout des deux variables et du secret documentés dans le README. Le rapport sera complété après une analyse distante réussie et la vérification effective du Quality Gate.
+
 ## Couverture restante
 
 - La connexion Google n'a pas été exécutée avec un fournisseur OAuth réel, faute d'identifiants de test; son activation conditionnelle et la connexion classique ont été vérifiées séparément.

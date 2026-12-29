@@ -15,6 +15,7 @@ src/generated/prisma/
 /coverage
 /test-results/
 /playwright-report/
+/.scannerwork/
 
 # next.js
 /.next/

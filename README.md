@@ -192,6 +192,42 @@ couverture, le build Next.js puis la construction de l'image Docker. Toute
 publié comme artefact `vitest-coverage`; la CI n'utilise aucun secret OAuth ou
 production.
 
+### Connecter SonarQube Cloud
+
+Le workflow lance l'analyse SonarQube Cloud après les tests et la génération du
+rapport LCOV. Le scanner attend le résultat du Quality Gate (jusqu'à 5 minutes)
+et fait échouer le job si le gate échoue. Les analyses de pull requests
+provenant d'un fork sont ignorées, car GitHub ne transmet pas les secrets du
+dépôt à ces workflows; les autres contrôles CI restent actifs.
+
+1. Connectez-vous à <https://sonarcloud.io> avec GitHub. Créez ou sélectionnez
+   une organisation, puis utilisez **Analyze new project** pour importer
+   `yassine-A13/SquadFinder`. Choisissez **With GitHub Actions**. Gardez à portée
+   de main la clé d'organisation et la clé projet affichées par SonarQube Cloud.
+2. Dans GitHub, ouvrez le dépôt puis **Settings > Secrets and variables >
+   Actions > Variables**. Créez les variables de dépôt `SONAR_ORGANIZATION` et
+   `SONAR_PROJECT_KEY` avec les clés exactes affichées à l'étape précédente.
+3. Créez un jeton SonarQube Cloud autorisé à exécuter l'analyse du projet
+   (jeton d'organisation à portée limitée si disponible, sinon jeton personnel).
+   Copiez-le directement dans GitHub sous **Settings > Secrets and variables >
+   Actions > Secrets > New repository secret**, avec le nom exact
+   `SONAR_TOKEN`. Ne le collez pas dans le dépôt, un fichier `.env`, une issue
+   ou un message.
+4. Après l'enregistrement des deux variables et du secret, lancez le workflow
+   depuis **Actions > CI > Run workflow** sur `develop`. Si cette option n'est
+   pas disponible, poussez un nouveau commit sur `develop` ou relancez
+   l'exécution précédente. Vérifiez que l'étape
+   **SonarQube Cloud analysis and Quality Gate** réussit et que l'analyse
+   apparaît sur la page du projet SonarQube Cloud. Jusqu'à cette réussite
+   distante, l'intégration SonarQube n'est pas considérée comme validée.
+5. Pour empêcher la fusion d'une pull request en échec, activez une règle de
+   protection de branche sur `develop` et exigez le statut CI **Validate and
+   build**. Ce job ne réussit que si le Quality Gate SonarQube passe.
+
+Les bugs, vulnérabilités, duplications et code smells sont analysés par les
+règles SonarQube Cloud pour JavaScript/TypeScript. Les dépendances, fichiers
+générés et artefacts de build sont exclus via `sonar-project.properties`.
+
 ## Structure
 
 ```text
