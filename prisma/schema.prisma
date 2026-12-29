@@ -1,10 +1,10 @@
 generator client {
-  provider = "prisma-client-js"
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
 }
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
 }
 
 enum Role {
@@ -277,4 +277,12 @@ model VerificationToken {
   expires    DateTime
 
   @@unique([identifier, token])
+}
+
+model LoginAttempt {
+  identifier      String   @id
+  attempts        Int      @default(0)
+  windowStartedAt DateTime @default(now())
+
+  @@index([windowStartedAt])
 }

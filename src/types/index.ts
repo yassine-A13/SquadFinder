@@ -10,6 +10,8 @@ export type Announcement = {
   level: string;
   game: string;
   slotsOpen: number;
+  playersNeeded: number;
+  acceptedCount: number;
   type: "TEAM_LOOKING_PLAYER" | "PLAYER_LOOKING_TEAM";
   status: "OPEN" | "CLOSED";
   createdAt: string;

@@ -1,10 +1,34 @@
 import { hash } from "bcrypt";
-import { Gender, Level, PostStatus, PostType, PrismaClient, Role } from "@prisma/client";
+import {
+  Gender,
+  Level,
+  PostStatus,
+  PostType,
+  PrismaClient,
+  Role,
+} from "../src/generated/prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
 
-const prisma = new PrismaClient();
+const connectionString = process.env.DATABASE_URL;
+if (!connectionString) {
+  throw new Error("DATABASE_URL is required to run the seed.");
+}
+
+const prisma = new PrismaClient({
+  adapter: new PrismaPg({ connectionString }),
+});
 
 async function main() {
-  const passwordHash = await hash("password123", 10);
+  const seedPassword = process.env.SEED_USER_PASSWORD;
+  const passwordBytes = seedPassword ? new TextEncoder().encode(seedPassword).length : 0;
+
+  if (!seedPassword || passwordBytes < 12 || passwordBytes > 72) {
+    throw new Error(
+      "SEED_USER_PASSWORD must be set locally and contain between 12 and 72 UTF-8 bytes.",
+    );
+  }
+
+  const passwordHash = await hash(seedPassword, 10);
 
   await prisma.application.deleteMany();
   await prisma.favorite.deleteMany();

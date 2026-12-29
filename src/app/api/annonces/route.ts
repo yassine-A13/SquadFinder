@@ -14,7 +14,14 @@ export async function GET(request: Request) {
     sort: searchParams.get("sort") || undefined,
   });
 
-  const announcements = await getPosts(parsed.success ? parsed.data : {});
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "Les filtres de recherche sont invalides." },
+      { status: 400 },
+    );
+  }
+
+  const announcements = await getPosts(parsed.data);
 
   return NextResponse.json(announcements);
 }

@@ -3,6 +3,10 @@ export const authSecret =
 
 export const authUrl = process.env.AUTH_URL ?? process.env.NEXTAUTH_URL ?? "";
 
-export const isGoogleAuthEnabled = Boolean(
-  process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET,
-);
+if (process.env.NODE_ENV === "production" && authSecret.length < 32) {
+  throw new Error("AUTH_SECRET must contain at least 32 characters in production.");
+}
+
+export const googleClientId = process.env.GOOGLE_CLIENT_ID?.trim() ?? "";
+export const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() ?? "";
+export const isGoogleAuthEnabled = Boolean(googleClientId && googleClientSecret);

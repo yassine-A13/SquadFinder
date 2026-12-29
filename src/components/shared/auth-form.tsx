@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { registerUser } from "@/server/actions/auth";
+import { getSafeCallbackUrl } from "@/lib/auth-access";
 import {
   loginSchema,
   registerSchema,
@@ -39,7 +40,7 @@ type AuthFormProps =
 export function AuthForm({ mode, showGoogleSignIn }: AuthFormProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const callbackUrl = searchParams.get("callbackUrl") ?? "/dashboard";
+  const callbackUrl = getSafeCallbackUrl(searchParams.get("callbackUrl"));
   const [formError, setFormError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const schema = mode === "login" ? loginSchema : registerSchema;

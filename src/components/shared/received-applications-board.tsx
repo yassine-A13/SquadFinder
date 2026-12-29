@@ -36,6 +36,7 @@ export function ReceivedApplicationsBoard({
 }: ReceivedApplicationsBoardProps) {
   const queryClient = useQueryClient();
   const [confirmation, setConfirmation] = useState<ConfirmationState>(null);
+  const [feedback, setFeedback] = useState<{ text: string; error: boolean } | null>(null);
   const query = useQuery({
     queryKey: ["received-applications"],
     queryFn: fetchReceivedApplications,
@@ -59,28 +60,63 @@ export function ReceivedApplicationsBoard({
   }, [query.data]);
 
   const respondMutation = useMutation({
-    mutationFn: async (payload: { applicationId: string; status: "ACCEPTED" | "REJECTED" }) =>
-      respondToApplication(payload.applicationId, payload.status),
-    onSuccess: async () => {
+    mutationFn: async (payload: { applicationId: string; status: "ACCEPTED" | "REJECTED" }) => {
+      const result = await respondToApplication(payload.applicationId, payload.status);
+      if (!result.ok) {
+        throw new Error(result.message);
+      }
+      return result;
+    },
+    onSuccess: async (result) => {
+      setFeedback({ text: result.message, error: false });
+      setConfirmation(null);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["received-applications"] }),
         queryClient.invalidateQueries({ queryKey: ["my-applications"] }),
       ]);
     },
+    onError: async (error) => {
+      setFeedback({
+        text:
+          error instanceof Error
+            ? error.message
+            : "Impossible de traiter cette candidature pour le moment.",
+        error: true,
+      });
+      await queryClient.invalidateQueries({ queryKey: ["received-applications"] });
+    },
   });
 
-  if (!query.data.length) {
+  if (!query.data.length && !query.isError) {
     return <p className="text-sm text-muted-foreground">Aucune candidature recue pour le moment.</p>;
   }
 
   return (
     <div className="space-y-6">
+      {query.isError ? (
+        <p className="text-sm text-destructive" role="alert">
+          Impossible de charger les candidatures reçues. Actualisez la page.
+        </p>
+      ) : null}
+      {feedback ? (
+        <p
+          aria-live="polite"
+          className={`text-sm ${feedback.error ? "text-destructive" : "text-muted-foreground"}`}
+          role={feedback.error ? "alert" : "status"}
+        >
+          {feedback.text}
+        </p>
+      ) : null}
       {Object.values(groupedApplications).map(({ post, items }) => (
         <Card key={post.id}>
           <CardHeader>
             <CardTitle>{post.title}</CardTitle>
             <CardDescription>
-              {post.city} • {new Date(post.matchDate).toLocaleDateString("fr-FR")} a {post.matchTime}
+              {post.city} •{" "}
+              {new Date(post.matchDate).toLocaleDateString("fr-FR", { timeZone: "UTC" })} à{" "}
+              {post.matchTime} UTC
+              {" • "}
+              {post.acceptedCount ?? 0}/{post.playersNeeded ?? 0} place(s) attribuée(s)
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -117,23 +153,33 @@ export function ReceivedApplicationsBoard({
                           : "outline"
                     }
                   >
-                    {application.status}
+                    {application.status === "PENDING"
+                      ? "En attente"
+                      : application.status === "ACCEPTED"
+                        ? "Acceptée"
+                        : "Refusée"}
                   </Badge>
                   {application.status === "PENDING" ? (
                     <>
-                      <Button
-                        disabled={respondMutation.isPending}
-                        onClick={() =>
-                          setConfirmation({
-                            applicationId: application.id,
-                            status: "ACCEPTED",
-                          })
-                        }
-                        size="sm"
-                        type="button"
-                      >
-                        Accepter
-                      </Button>
+                      {application.post.canAccept === true ? (
+                        <Button
+                          disabled={respondMutation.isPending}
+                          onClick={() =>
+                            setConfirmation({
+                              applicationId: application.id,
+                              status: "ACCEPTED",
+                            })
+                          }
+                          size="sm"
+                          type="button"
+                        >
+                          Accepter
+                        </Button>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">
+                          Annonce fermée, expirée ou complète
+                        </span>
+                      )}
                       <Button
                         disabled={respondMutation.isPending}
                         onClick={() =>
@@ -163,7 +209,7 @@ export function ReceivedApplicationsBoard({
         description={
           confirmation?.status === "ACCEPTED"
             ? "Cette action acceptera la candidature et ouvrira une conversation si necessaire."
-            : "Cette action refusera la candidature. Elle pourra etre re-candidatee plus tard uniquement si vous adaptez le flux metier."
+            : "Le refus est définitif : cette personne ne pourra pas déposer une autre candidature sur cette annonce."
         }
         onConfirm={() => {
           if (!confirmation) {

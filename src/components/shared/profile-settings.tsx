@@ -1,7 +1,8 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMemo, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 
@@ -27,7 +28,12 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { addUserSport, removeUserSport, updateProfile, uploadProfileImage } from "@/server/actions/profile";
-import { profileSchema, type ProfileInput, type UserSportLevel } from "@/lib/validators";
+import {
+  profileSchema,
+  uploadProfileImageSchema,
+  type ProfileInput,
+  type UserSportLevel,
+} from "@/lib/validators";
 
 type ProfileFormValues = z.input<typeof profileSchema>;
 type ProfileFormOutput = z.output<typeof profileSchema>;
@@ -86,8 +92,14 @@ const genderOptions = [
 ];
 
 export function ProfileSettings({ user, sports }: ProfileSettingsProps) {
-  const [message, setMessage] = useState<string | null>(null);
-  const [imagePreview, setImagePreview] = useState<string | null>(user.image);
+  const router = useRouter();
+  const [feedback, setFeedback] = useState<{ text: string; error: boolean } | null>(null);
+  const [imagePreviewOverride, setImagePreviewOverride] = useState<{
+    serverImage: string | null;
+    preview: string | null;
+  } | null>(null);
+  const imagePreview =
+    imagePreviewOverride?.serverImage === user.image ? imagePreviewOverride.preview : user.image;
   const [selectedSportId, setSelectedSportId] = useState<string>("");
   const [selectedSportLevel, setSelectedSportLevel] = useState<UserSportLevel>("BEGINNER");
   const [isPending, startTransition] = useTransition();
@@ -103,13 +115,23 @@ export function ProfileSettings({ user, sports }: ProfileSettingsProps) {
     },
   });
 
+  useEffect(() => {
+    form.reset({
+      city: user.profile?.city ?? "",
+      age: user.profile?.age ?? 18,
+      gender: (user.profile?.gender as ProfileInput["gender"]) ?? "PREFER_NOT_TO_SAY",
+      bio: user.profile?.bio ?? "",
+      availability: user.profile?.availability ?? "",
+    });
+  }, [form, user.profile]);
+
   const availableSports = useMemo(
     () => sports.filter((sport) => !user.sports.some((userSport) => userSport.sport.id === sport.id)),
     [sports, user.sports],
   );
 
   const onSubmit = form.handleSubmit((values) => {
-    setMessage(null);
+    setFeedback(null);
     const payload: ProfileInput = values;
 
     const formData = new FormData();
@@ -118,21 +140,29 @@ export function ProfileSettings({ user, sports }: ProfileSettingsProps) {
     formData.set("gender", payload.gender);
     formData.set("bio", payload.bio ?? "");
     formData.set("availability", payload.availability ?? "");
+    form.clearErrors();
 
     startTransition(async () => {
-      const result = await updateProfile(formData);
+      try {
+        const result = await updateProfile(formData);
 
-      if (!result.success) {
-        Object.entries(result.fieldErrors ?? {}).forEach(([field, errors]) => {
-          const message = errors?.[0];
-          if (message && field in form.getValues()) {
-            form.setError(field as keyof ProfileInput, { message });
-          }
-        });
-        return;
+        if (!result.success) {
+          Object.entries(result.fieldErrors ?? {}).forEach(([field, errors]) => {
+            const message = errors?.[0];
+            if (message && field in form.getValues()) {
+              form.setError(field as keyof ProfileInput, { message });
+            }
+          });
+          setFeedback({ text: "Corrige les champs signales avant d'enregistrer.", error: true });
+          return;
+        }
+
+        setFeedback({ text: result.message ?? "Profil mis a jour.", error: false });
+        router.refresh();
+      } catch (error) {
+        console.error("Profile update failed", error);
+        setFeedback({ text: "Impossible d'enregistrer le profil. Reessaie.", error: true });
       }
-
-      setMessage(result.message ?? "Profil mis a jour.");
     });
   });
 
@@ -141,38 +171,100 @@ export function ProfileSettings({ user, sports }: ProfileSettingsProps) {
       return;
     }
 
-    setMessage(null);
+    setFeedback(null);
     startTransition(async () => {
-      const result = await addUserSport(selectedSportId, selectedSportLevel);
-      setMessage(result.message ?? null);
-      setSelectedSportId("");
-      setSelectedSportLevel("BEGINNER");
+      try {
+        const result = await addUserSport(selectedSportId, selectedSportLevel);
+        setFeedback({
+          text: result.message ?? (result.success ? "Sport ajoute." : "Impossible d'ajouter ce sport."),
+          error: !result.success,
+        });
+        if (result.success) {
+          setSelectedSportId("");
+          setSelectedSportLevel("BEGINNER");
+          router.refresh();
+        }
+      } catch (error) {
+        console.error("Adding or updating user sport failed", error);
+        setFeedback({ text: "Impossible d'enregistrer ce sport. Reessaie.", error: true });
+      }
+    });
+  };
+
+  const handleUpdateSportLevel = (sportId: string, level: string) => {
+    setFeedback(null);
+    startTransition(async () => {
+      try {
+        const result = await addUserSport(sportId, level);
+        setFeedback({
+          text: result.message ?? (result.success ? "Niveau mis a jour." : "Niveau invalide."),
+          error: !result.success,
+        });
+        if (result.success) {
+          router.refresh();
+        }
+      } catch (error) {
+        console.error("Updating user sport level failed", error);
+        setFeedback({ text: "Impossible de modifier ce niveau. Reessaie.", error: true });
+      }
     });
   };
 
   const handleRemoveSport = (sportId: string) => {
-    setMessage(null);
+    setFeedback(null);
     startTransition(async () => {
-      const result = await removeUserSport(sportId);
-      setMessage(result.message ?? null);
+      try {
+        const result = await removeUserSport(sportId);
+        setFeedback({
+          text: result.message ?? (result.success ? "Sport supprime." : "Impossible de supprimer ce sport."),
+          error: !result.success,
+        });
+        if (result.success) {
+          router.refresh();
+        }
+      } catch (error) {
+        console.error("Removing user sport failed", error);
+        setFeedback({ text: "Impossible de supprimer ce sport. Reessaie.", error: true });
+      }
     });
   };
 
-  const handleUploadImage = async (event: React.ChangeEvent<HTMLInputElement>) => {
+  const handleUploadImage = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) {
       return;
     }
 
-    const preview = URL.createObjectURL(file);
-    setImagePreview(preview);
-    setMessage(null);
+    const input = event.currentTarget;
+    input.value = "";
+    const parsedFile = uploadProfileImageSchema.safeParse({ file });
+    if (!parsedFile.success) {
+      setFeedback({
+        text: parsedFile.error.issues[0]?.message ?? "Fichier image invalide.",
+        error: true,
+      });
+      return;
+    }
+
+    setFeedback(null);
 
     startTransition(async () => {
-      const result = await uploadProfileImage(file);
-      setMessage(result.message);
-      if (result.imageUrl) {
-        setImagePreview(result.imageUrl ?? null);
+      try {
+        const result = await uploadProfileImage(file);
+        setFeedback({
+          text: result.message,
+          error: !result.success,
+        });
+        if (result.success && result.imageUrl) {
+          setImagePreviewOverride({ serverImage: user.image, preview: result.imageUrl });
+          router.refresh();
+        }
+      } catch (error) {
+        console.error("Profile image upload failed", error);
+        setFeedback({
+          text: "Envoi impossible. Verifie que l'image ne depasse pas la limite de 5 Mo.",
+          error: true,
+        });
       }
     });
   };
@@ -192,11 +284,16 @@ export function ProfileSettings({ user, sports }: ProfileSettingsProps) {
             </Avatar>
             <div className="space-y-2">
               <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-sm font-medium">
-                <input className="hidden" type="file" accept="image/*" onChange={handleUploadImage} />
+                <input
+                  className="hidden"
+                  type="file"
+                  accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                  onChange={handleUploadImage}
+                />
                 Changer la photo
               </label>
               <p className="text-xs text-muted-foreground">
-                PNG, JPG ou WEBP. Stockage local dans `public/uploads`.
+                PNG, JPG ou WEBP, 5 Mo maximum.
               </p>
             </div>
           </div>
@@ -325,15 +422,38 @@ export function ProfileSettings({ user, sports }: ProfileSettingsProps) {
                         {levelLabels[userSport.level]}
                       </Badge>
                     </div>
-                    <Button
-                      disabled={isPending}
-                      onClick={() => handleRemoveSport(userSport.sport.id)}
-                      size="sm"
-                      variant="outline"
-                      type="button"
-                    >
-                      Supprimer
-                    </Button>
+                    <div className="flex items-center gap-2">
+                      <Select
+                        disabled={isPending}
+                        onValueChange={(level) =>
+                          handleUpdateSportLevel(userSport.sport.id, level)
+                        }
+                        value={userSport.level}
+                      >
+                        <SelectTrigger
+                          aria-label={`Niveau de ${userSport.sport.name}`}
+                          className="w-40"
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {Object.entries(levelLabels).map(([value, label]) => (
+                            <SelectItem key={value} value={value}>
+                              {label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Button
+                        disabled={isPending}
+                        onClick={() => handleRemoveSport(userSport.sport.id)}
+                        size="sm"
+                        variant="outline"
+                        type="button"
+                      >
+                        Supprimer
+                      </Button>
+                    </div>
                   </div>
                 ))
               )}
@@ -373,10 +493,16 @@ export function ProfileSettings({ user, sports }: ProfileSettingsProps) {
           </CardContent>
         </Card>
 
-        {message ? (
+        {feedback ? (
           <Card className="border-border/80 shadow-sm">
             <CardContent className="pt-6">
-              <p className="text-sm text-muted-foreground">{message}</p>
+              <p
+                aria-live="polite"
+                className={`text-sm ${feedback.error ? "text-destructive" : "text-muted-foreground"}`}
+                role="status"
+              >
+                {feedback.text}
+              </p>
             </CardContent>
           </Card>
         ) : null}
