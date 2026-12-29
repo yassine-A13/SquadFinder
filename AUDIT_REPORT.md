@@ -48,6 +48,24 @@ La base E2E était un conteneur PostgreSQL local nommé `squadfinder_test`, isol
 
 Le build Docker a été relancé PostgreSQL arrêté : la génération Prisma et le build Next.js réussissent sans tenter de charger les annonces pendant la collecte statique. Les pages dépendantes de la base sont explicitement dynamiques; aucune erreur Prisma n'est interceptée ni remplacée par une réponse vide en cas d'erreur runtime. Les secrets de test sont uniquement dans le `.env` local ignoré par Git et ne sont pas inclus dans l'image.
 
+## Intégration continue
+
+Le workflow `.github/workflows/ci.yml` a été ajouté pour les événements `push` et `pull_request`. Il utilise Node.js 24 et le cache npm, démarre PostgreSQL 16 pour Prisma et les tests, applique les migrations, puis exécute ESLint, TypeScript, Vitest avec couverture, le build Next.js et la construction Docker. L'artefact `vitest-coverage` est conservé 14 jours. Aucun secret de production ou OAuth n'est requis; le secret Auth.js du build CI est généré temporairement.
+
+Vérifications locales de cette configuration :
+
+| Vérification | Résultat |
+|---|---|
+| `npm run lint` | Réussi |
+| `npm run typecheck` | Réussi |
+| `npm run test:coverage` | Réussi — 18 tests dans 5 fichiers |
+| `npm run db:generate` | Réussi |
+| `npm run db:migrate:deploy` | Réussi — aucune migration en attente |
+| `npm run build` | Réussi |
+| `docker build --pull --tag squadfinder:ci .` | Réussi — build sans PostgreSQL disponible et sans avertissement Docker de secret dans `ARG`/`ENV` |
+
+L'exécution distante GitHub Actions de ce changement sera consignée après son achèvement.
+
 ## Couverture restante
 
 - La connexion Google n'a pas été exécutée avec un fournisseur OAuth réel, faute d'identifiants de test; son activation conditionnelle et la connexion classique ont été vérifiées séparément.

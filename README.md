@@ -163,7 +163,7 @@ d'abord `docker compose run --rm migrate`.
 
 ```sh
 npm run lint
-npx tsc --noEmit
+npm run typecheck
 npm test
 npm run test:coverage
 npm run build
@@ -180,6 +180,17 @@ hôtes distants ou les bases non dédiées :
 ```sh
 npm run test:e2e
 ```
+
+## Intégration continue
+
+Le workflow [GitHub Actions](./.github/workflows/ci.yml) s'exécute sur chaque
+push et pull request. Il installe Node.js 24 et les dépendances verrouillées,
+démarre un PostgreSQL éphémère, génère le client Prisma et applique les
+migrations. Il exécute ensuite ESLint, `npm run typecheck`, Vitest avec
+couverture, le build Next.js puis la construction de l'image Docker. Toute
+étape obligatoire en échec fait échouer le job. Le rapport de couverture est
+publié comme artefact `vitest-coverage`; la CI n'utilise aucun secret OAuth ou
+production.
 
 ## Structure
 

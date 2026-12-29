@@ -21,9 +21,9 @@ CMD ["npm", "run", "db:migrate:deploy"]
 FROM deps AS builder
 
 COPY . .
-ENV DATABASE_URL="postgresql://squadfinder:build-placeholder@127.0.0.1:5432/squadfinder?schema=public"
-ENV AUTH_SECRET="build-only-secret-placeholder-not-for-runtime"
-RUN npm run build
+RUN DATABASE_URL="postgresql://squadfinder:build-placeholder@127.0.0.1:5432/squadfinder?schema=public" \
+  AUTH_SECRET="build-only-secret-placeholder-not-for-runtime" \
+  npm run build
 
 FROM base AS runner
 
